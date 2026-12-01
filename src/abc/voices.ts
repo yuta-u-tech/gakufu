@@ -50,6 +50,26 @@ export function voiceCaret(abc: string, id: string): number {
   return finalBar >= 0 ? range.start + finalBar : range.end
 }
 
+function countBars(block: string): number {
+  return block
+    .split('\n')
+    .filter((l) => l.trim() !== '' && !/^[A-Za-z]:|^%/.test(l))
+    .reduce((n, l) => n + (l.replace(/\|\]/g, '|').match(/\|/g) ?? []).length, 0)
+}
+
+/** 旋律の小節が増えたら，2番目の声部（伴奏）の末尾に全休符を足して小節数をそろえる */
+export function syncVoiceBars(abc: string): string {
+  const [first, second] = listVoices(abc)
+  if (!first || !second) return abc
+  const r1 = voiceRange(abc, first)
+  const r2 = voiceRange(abc, second)
+  if (!r1 || !r2) return abc
+  const missing = countBars(abc.slice(r1.start, r1.end)) - countBars(abc.slice(r2.start, r2.end))
+  if (missing <= 0) return abc
+  const pos = voiceCaret(abc, second)
+  return abc.slice(0, pos) + `|z${barUnits(abc)}`.repeat(missing) + abc.slice(pos)
+}
+
 /** caret がどの声部の中にあるか（声部がなければ null） */
 export function voiceAt(abc: string, caret: number): string | null {
   const before = [...abc.slice(0, caret).matchAll(/^V:\s*(\S+)/gm)].at(-1)

@@ -6,13 +6,14 @@ type Props = {
   readonly transpose: number
   readonly zoom: number
   readonly sheetRef: RefObject<HTMLDivElement | null>
-  readonly onRender: (tune: abcjs.TuneObject | null) => void
-  readonly onPick: (start: number, end: number) => void
+  readonly onRender: (tune: abcjs.TuneObject | null, renderedAbc: string) => void
+  readonly onPick: (start: number, end: number, extend: boolean) => void
 }
 
 export function Sheet({ abc, transpose, zoom, sheetRef, onRender, onPick }: Props) {
   const [width, setWidth] = useState(800)
   const handlers = useRef({ onRender, onPick })
+  const shiftHeld = useRef(false)
   useEffect(() => {
     handlers.current = { onRender, onPick }
   }, [onRender, onPick])
@@ -36,18 +37,21 @@ export function Sheet({ abc, transpose, zoom, sheetRef, onRender, onPick }: Prop
       paddingtop: 0,
       paddingleft: 0,
       paddingright: 0,
+      selectionColor: '#2b6cb0',
       clickListener: (abcElem) => {
         const { startChar, endChar } = abcElem as { startChar?: number; endChar?: number }
-        if (typeof startChar === 'number' && typeof endChar === 'number') handlers.current.onPick(startChar, endChar)
+        if (typeof startChar === 'number' && typeof endChar === 'number') {
+          handlers.current.onPick(startChar, endChar, shiftHeld.current)
+        }
       },
     })
-    handlers.current.onRender(tune ?? null)
+    handlers.current.onRender(tune ?? null, abc)
   }, [abc, transpose, zoom, width, sheetRef])
 
   // abcjs は描画先の要素に高さを直接書き込むので，余白は外側の紙に持たせる
   return (
-    <div className="sheet">
-      <div ref={sheetRef} aria-label="楽譜" />
+    <div className="sheet" onPointerDownCapture={(e) => { shiftHeld.current = e.shiftKey }}>
+      <div ref={sheetRef} aria-label="楽譜（音符をクリックで選択，Shift+クリックで範囲選択）" />
     </div>
   )
 }

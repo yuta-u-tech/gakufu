@@ -20,6 +20,11 @@ type Props = {
   readonly activeVoice: string | null
   readonly lyrics: string
   readonly midiStatus: MidiStatus
+  readonly selectedText: string
+  readonly onAccidental: (acc: '^' | '_' | '=') => void
+  readonly onTie: () => void
+  readonly onTriplet: () => void
+  readonly onDeselect: () => void
   readonly onDuration: (d: Duration) => void
   readonly onDot: () => void
   readonly onOctave: (delta: 1 | -1) => void
@@ -43,7 +48,14 @@ export function InputDock(p: Props) {
           ))}
         </div>
         <div className="seg">
-          <button className="t" aria-pressed={p.dotted} onClick={p.onDot} title="付点 (.)">付点</button>
+          <button className="t" aria-pressed={!p.selectedText && p.dotted} onClick={p.onDot} title="付点 (.)">付点</button>
+          <button className="t" onClick={p.onTriplet} title="3連符（次の3音）">3連</button>
+        </div>
+        <div className="seg" role="group" aria-label="選んだ音符の変更">
+          <button onClick={() => p.onAccidental('^')} disabled={!p.selectedText} title="シャープ (+)" aria-label="シャープ">♯</button>
+          <button onClick={() => p.onAccidental('_')} disabled={!p.selectedText} title="フラット (−)" aria-label="フラット">♭</button>
+          <button onClick={() => p.onAccidental('=')} disabled={!p.selectedText} title="ナチュラル (=)" aria-label="ナチュラル">♮</button>
+          <button className="t" onClick={p.onTie} disabled={!p.selectedText} title="次の音とタイでつなぐ (T)">タイ</button>
         </div>
         <div className="step" title="オクターブ (↑↓)">
           <button onClick={() => p.onOctave(-1)} aria-label="オクターブ下げる">−</button>
@@ -88,7 +100,15 @@ export function InputDock(p: Props) {
           onBlur={(e) => p.onLyrics(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
       </label>
 
-      <p className="hint">キーボード：A–G 音（Shift で♯）／ 1–5 長さ ／ . 付点 ／ ↑↓ オクターブ ／ R 休符 ／ M 小節線 ／ Space 再生</p>
+      {p.selectedText ? (
+        <p className="hint selected">
+          <span className="token">{p.selectedText.length > 24 ? p.selectedText.slice(0, 24) + '…' : p.selectedText}</span>
+          を選択中：↑↓ 高さ（Shift でオクターブ）／ ←→ 隣へ（Shift で範囲）／ 1–5 長さ ／ . 付点 ／ + − = ♯♭♮ ／ T タイ ／ ⌫ 削除 ／ ⌘C ⌘X ⌘V
+          <button className="ghost small" onClick={p.onDeselect}>選択を解除 (Esc)</button>
+        </p>
+      ) : (
+        <p className="hint">キーボード：A–G 音（Shift で♯）／ 1–5 長さ ／ . 付点 ／ ↑↓ オクターブ ／ R 休符 ／ M 小節線 ／ Space 再生 ／ 楽譜の音符をクリックで選択・編集</p>
+      )}
     </section>
   )
 }

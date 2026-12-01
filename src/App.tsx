@@ -3,12 +3,13 @@ import type abcjs from 'abcjs'
 import { getHeader, setHeader } from './abc/header'
 import { abcPitch, defaultCaret, deleteBefore, midiToStep, noteLength, NOTE_NAMES, stepToMidi, type Accidental, type Duration } from './abc/notes'
 import { chordToken, diatonicChords } from './abc/chords'
-import { addLeftHand, listVoices, voiceAt, voiceCaret } from './abc/voices'
+import { addLeftHand, listVoices, syncVoiceBars, voiceAt, voiceCaret, voiceRange } from './abc/voices'
 import { getLyrics, setLyrics } from './abc/lyrics'
 import { useDocument } from './hooks/useDocument'
 import { previewNote, usePlayer } from './hooks/usePlayer'
 import { useMidiInput } from './hooks/useMidiInput'
 import { useShortcuts } from './hooks/useShortcuts'
+import { useSelection } from './hooks/useSelection'
 import { exportAbc, exportMidi, exportSvg } from './export'
 import { Header } from './components/Header'
 import { MetaBar } from './components/MetaBar'
@@ -18,11 +19,13 @@ import { SourceEditor } from './components/SourceEditor'
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 const stripTags = (s: string) => s.replace(/<[^>]+>/g, '')
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 export default function App() {
   const doc = useDocument()
   const { abc, commit } = doc
-  const [tune, setTune] = useState<abcjs.TuneObject | null>(null)
+  const [rendered, setRendered] = useState<{ tune: abcjs.TuneObject | null; abc: string }>({ tune: null, abc: '' })
+  const tune = rendered.tune
   const [transpose, setTranspose] = useState(0)
   const [zoom, setZoom] = useState(1)
   const [duration, setDuration] = useState<Duration>('2')
@@ -45,7 +48,7 @@ export default function App() {
   const notify = useCallback((msg: string) => setToast(msg), [])
   useEffect(() => {
     if (!toast) return
-    const t = setTimeout(() => setToast(''), 2200)
+    const t = setTimeout(() => setToast(''), 2400)
     return () => clearTimeout(t)
   }, [toast])
 
@@ -60,11 +63,15 @@ export default function App() {
     if (ta && document.activeElement !== ta) ta.setSelectionRange(caret.current, caret.current)
   }, [abc])
 
+  /** 操作による変更．伴奏パートの小節数も旋律に合わせる */
   const apply = useCallback((next: string, pos: number) => {
-    commit(next)
-    abcRef.current = next
-    moveCaret(pos, next)
+    const synced = syncVoiceBars(next)
+    commit(synced)
+    abcRef.current = synced
+    moveCaret(pos, synced)
   }, [commit, moveCaret])
+
+  const sel = useSelection({ tune, renderedAbc: rendered.abc, abcRef, caretRef: caret, sheetRef, program, apply, moveCaret, notify })
 
   const insert = useCallback((token: string) => {
     const text = abcRef.current
@@ -73,39 +80,74 @@ export default function App() {
   }, [apply])
 
   const len = noteLength(duration, dotted)
+
+  /** 音を入れる．休符を選んでいればそれを置き換え，それ以外は選択の後ろ（またはカーソル位置）に足す */
+  const enterToken = useCallback((token: string) => {
+    if (sel.replaceRest(token)) return
+    sel.select(null)
+    insert(token)
+  }, [sel, insert])
+
   const insertNote = useCallback((step: number, acc: Accidental) => {
-    insert(abcPitch(step, acc) + len)
+    enterToken(abcPitch(step, acc) + len)
     previewNote(stepToMidi(step, acc), program)
-  }, [insert, len, program])
+  }, [enterToken, len, program])
 
   const deleteBack = useCallback(() => {
+    if (sel.removeSelection()) return
     const r = deleteBefore(abcRef.current, caret.current)
     apply(r.text, r.pos)
-  }, [apply])
+  }, [sel, apply])
+
+  const chooseDuration = useCallback((d: Duration) => {
+    setDuration(d)
+    if (sel.selection) sel.edit({ kind: 'length', len: noteLength(d, false) })
+  }, [sel])
+
+  const toggleDot = useCallback(() => {
+    if (sel.selection) sel.edit({ kind: 'dot' })
+    else setDotted((v) => !v)
+  }, [sel])
 
   const player = usePlayer(tune, sheetRef, program, loop)
   const togglePlay = useCallback(() => {
-    player.toggle().catch((e: unknown) => notify(`再生できませんでした：${e instanceof Error ? e.message : String(e)}`))
+    player.toggle().catch((e: unknown) => notify(`再生できませんでした：${errorText(e)}`))
   }, [player, notify])
 
   const midi = useMidiInput(useCallback((note: number) => {
     const { step, acc } = midiToStep(note)
-    insert(abcPitch(step, acc) + noteLength(duration, dotted))
-  }, [insert, duration, dotted]))
+    enterToken(abcPitch(step, acc) + noteLength(duration, dotted))
+  }, [enterToken, duration, dotted]))
 
   const changeOctave = useCallback((d: 1 | -1) => setOctave((o) => clamp(o + d, -2, 1)), [])
 
+  const needSelection = useCallback(() => notify('先に楽譜の音符をクリックして選んでください'), [notify])
+
   useShortcuts(useMemo(() => ({
-    note: (letter: string, sharp: boolean) => insertNote(octave * 7 + NOTE_NAMES.indexOf(letter as typeof NOTE_NAMES[number]), sharp ? '^' : ''),
-    duration: setDuration,
-    toggleDot: () => setDotted((d) => !d),
-    rest: () => insert('z' + len),
-    bar: () => insert('|'),
+    note: (letter: string, sharp: boolean) =>
+      insertNote(octave * 7 + NOTE_NAMES.indexOf(letter as (typeof NOTE_NAMES)[number]), sharp ? '^' : ''),
+    duration: chooseDuration,
+    toggleDot,
+    rest: () => enterToken('z' + len),
+    bar: () => enterToken('|'),
     deleteBack,
     play: togglePlay,
-    octave: changeOctave,
-    undo: doc.undo,
-  }), [insertNote, octave, insert, len, deleteBack, togglePlay, changeOctave, doc.undo]))
+    vertical: (delta: 1 | -1, big: boolean) => {
+      if (sel.selection) sel.edit({ kind: 'step', delta: big ? delta * 7 : delta })
+      else changeOctave(delta)
+    },
+    horizontal: sel.move,
+    accidental: (acc: '^' | '_' | '=') => (sel.selection ? sel.edit({ kind: 'accidental', acc }) : needSelection()),
+    tie: () => (sel.selection ? sel.edit({ kind: 'tie' }) : needSelection()),
+    escape: () => sel.select(null),
+    copy: () => (sel.copy() ? undefined : needSelection()),
+    cut: () => (sel.cut() ? undefined : needSelection()),
+    paste: () => void sel.paste(),
+    undo: () => {
+      sel.select(null)
+      doc.undo()
+    },
+  }), [insertNote, octave, chooseDuration, toggleDot, enterToken, len, deleteBack, togglePlay, sel, changeOctave, needSelection, doc]))
 
   const deleteDoc = () => {
     const title = getHeader(abc, 'T') || '無題'
@@ -123,22 +165,39 @@ export default function App() {
       if (kind === 'midi') exportMidi(tune, title)
       else exportSvg(sheetRef.current, title)
     } catch (e) {
-      notify(`書き出せませんでした：${e instanceof Error ? e.message : String(e)}`)
+      notify(`書き出せませんでした：${errorText(e)}`)
     }
+  }
+
+  const addAccompaniment = () => {
+    const next = addLeftHand(abc)
+    apply(next, voiceCaret(next, '2'))
+    // 最初の休符を選んでおけば，鍵盤を押すだけで左手を書き進められる
+    const range = voiceRange(next, '2')
+    const firstRest = range ? next.slice(range.start).match(/z[\d/]*/) : null
+    if (range && firstRest?.index !== undefined) {
+      const start = range.start + firstRest.index
+      sel.select({ start, end: start + firstRest[0].length })
+    }
+    notify('左手のパートを追加しました．休符が選ばれた状態で鍵盤を押すと，休符が音に置き換わります')
   }
 
   const voices = useMemo(() => listVoices(abc), [abc])
   const chords = useMemo(() => diatonicChords(getHeader(abc, 'K') || 'C'), [abc])
   const warnings = (tune as { warnings?: string[] } | null)?.warnings ?? []
-  const warning = warnings.length ? `記法エラー：${stripTags(warnings[0])}` : doc.saveFailed ? 'ブラウザに保存できません（容量不足またはプライベートモード）' : ''
+  const warning = warnings.length
+    ? `記法エラー：${stripTags(warnings[0])}`
+    : doc.saveFailed ? 'ブラウザに保存できません（容量不足またはプライベートモード）' : ''
+  const selectedText = sel.selection ? abc.slice(sel.selection.start, sel.selection.end).trim() : ''
 
-  // 開いた楽譜が変わったら，caret を末尾に合わせ直す（初回のみ abc から計算済み）
+  // 開いた楽譜が変わったら，選択を解除して caret を末尾に合わせ直す
   const lastId = useRef(doc.currentId)
   useEffect(() => {
     if (lastId.current === doc.currentId) return
     lastId.current = doc.currentId
+    sel.select(null)
     moveCaret(defaultCaret(abcRef.current))
-  }, [doc.currentId, moveCaret])
+  }, [doc.currentId, moveCaret, sel])
 
   return (
     <div className="wrap">
@@ -149,26 +208,36 @@ export default function App() {
         onHeader={(k, v) => commit(setHeader(abc, k, v))}
         onTranspose={(d) => setTranspose((t) => clamp(t + d, -12, 12))}
         onZoom={(d) => setZoom((z) => clamp(Math.round((z + d) * 10) / 10, 0.6, 1.6))} />
-      <Sheet abc={abc} transpose={transpose} zoom={zoom} sheetRef={sheetRef} onRender={setTune}
-        onPick={(start, end) => {
-          moveCaret(end)
+      <Sheet abc={abc} transpose={transpose} zoom={zoom} sheetRef={sheetRef}
+        onRender={(t, text) => setRendered({ tune: t, abc: text })}
+        onPick={(start, end, extend) => {
+          sel.pick(start, end, extend)
           const ta = textRef.current
-          if (detailsRef.current?.open && ta) {
-            ta.focus()
-            ta.setSelectionRange(start, end)
-          }
+          if (detailsRef.current?.open && ta) ta.setSelectionRange(start, end)
         }} />
       <InputDock duration={duration} dotted={dotted} octave={octave} chords={chords} voices={voices}
-        activeVoice={activeVoice} lyrics={getLyrics(abc)} midiStatus={midi.status}
-        onDuration={setDuration} onDot={() => setDotted((d) => !d)} onOctave={changeOctave} onNote={insertNote}
-        onInsert={(t) => insert(t === 'rest' ? 'z' + len : '|')} onDelete={deleteBack}
-        onChord={(name) => insert(chordToken(name))}
-        onVoice={(id) => moveCaret(voiceCaret(abc, id))}
-        onAddLeftHand={() => {
-          const next = addLeftHand(abc)
-          apply(next, voiceCaret(next, '2'))
-          notify('左手のパートを追加しました．鍵盤で入力すると左手に入ります')
+        activeVoice={activeVoice} lyrics={getLyrics(abc)} midiStatus={midi.status} selectedText={selectedText}
+        onDuration={chooseDuration} onDot={toggleDot} onOctave={changeOctave} onNote={insertNote}
+        onInsert={(t) => enterToken(t === 'rest' ? 'z' + len : '|')} onDelete={deleteBack}
+        onAccidental={(acc) => sel.edit({ kind: 'accidental', acc })}
+        onTie={() => sel.edit({ kind: 'tie' })}
+        onTriplet={() => {
+          const at = sel.selection ? sel.selection.start : caret.current
+          moveCaret(at)
+          sel.select(null)
+          insert('(3')
         }}
+        onDeselect={() => sel.select(null)}
+        onChord={(name) => {
+          if (sel.selection) moveCaret(sel.selection.start)
+          sel.select(null)
+          insert(chordToken(name))
+        }}
+        onVoice={(id) => {
+          sel.select(null)
+          moveCaret(voiceCaret(abc, id))
+        }}
+        onAddLeftHand={addAccompaniment}
         onLyrics={(text) => {
           const next = setLyrics(abc, text)
           apply(next, Math.min(caret.current, next.length))
@@ -176,6 +245,7 @@ export default function App() {
         onMidi={() => void midi.connect()} />
       <SourceEditor abc={abc} textRef={textRef} detailsRef={detailsRef}
         onChange={(text) => {
+          sel.select(null)
           commit(text, 'text')
           abcRef.current = text
         }}
