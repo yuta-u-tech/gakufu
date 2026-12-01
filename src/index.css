@@ -1,9 +1,123 @@
-:root{color-scheme:light;--bg:#fafaf7;--fg:#222;--accent:#2f5d8a}
-body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif}
-.app{max-width:960px;margin:0 auto;padding:1rem}
-textarea{width:100%;min-height:10rem;font:14px/1.5 ui-monospace,monospace;padding:.5rem;box-sizing:border-box}
-.actions{display:flex;gap:.5rem;flex-wrap:wrap;margin:.5rem 0}
-button{background:var(--accent);color:#fff;border:0;border-radius:6px;padding:.5rem 1rem;cursor:pointer}
-.preview{background:#fff;border:1px solid #ddd;border-radius:6px;padding:.5rem}
-.error{color:#b00020}
-@media print{header,.editor{display:none}.preview{border:0}}
+/* Layout: 一枚の楽譜が主役．操作は上下の細い帯に収め，枠線と箱を極力使わない */
+:root {
+  --bg: #f5f6f7; --paper: #ffffff; --ink: #16191d; --muted: #6f7780; --hair: #e3e6e9;
+  --accent: #16191d; --accent-ink: #ffffff; --hl: #d4572a; --hover: #eceef0;
+  --f-body: "Inter", "Noto Sans JP", "Hiragino Sans", system-ui, sans-serif;
+  --f-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark; --bg: #111315; --paper: #fbfbfa; --ink: #eceef0; --muted: #8a929a; --hair: #26292d;
+    --accent: #eceef0; --accent-ink: #111315; --hl: #e8774c; --hover: #1c1f22;
+  }
+}
+* { box-sizing: border-box }
+html, body { margin: 0 }
+body {
+  background: var(--bg); color: var(--ink); font: 14px/1.55 var(--f-body); -webkit-font-smoothing: antialiased;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 0 48px;
+}
+.wrap { max-width: 960px; margin: 0 auto; display: grid; gap: 20px }
+button, select, input { font: inherit; color: inherit; background: none; border: 0 }
+button { cursor: pointer }
+button:disabled { opacity: .4; cursor: default }
+:focus-visible { outline: 2px solid var(--hl); outline-offset: 2px; border-radius: 4px }
+
+/* header */
+.top { display: flex; align-items: center; gap: 4px; padding-block: 18px 0; flex-wrap: wrap }
+.mark { font-weight: 600; letter-spacing: -.01em; font-size: 15px; margin-right: auto; display: flex; align-items: center; gap: 8px }
+.mark i { width: 18px; height: 12px; background: repeating-linear-gradient(var(--ink) 0 1px, transparent 1px 2.75px); display: inline-block }
+.ghost { padding: 6px 10px; border-radius: 6px; color: var(--muted) }
+.ghost:hover:not(:disabled) { background: var(--hover); color: var(--ink) }
+.ghost[aria-pressed="true"] { color: var(--hl) }
+.ghost.small { font-size: 12px; padding: 4px 8px }
+.play { width: 36px; height: 36px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; margin-left: 6px }
+.play svg { width: 12px; height: 12px; fill: currentColor }
+.menu { position: relative }
+.menu summary { list-style: none; cursor: pointer }
+.menu summary::-webkit-details-marker { display: none }
+.menu .pop {
+  position: absolute; right: 0; top: calc(100% + 6px); background: var(--bg); border: 1px solid var(--hair); border-radius: 8px;
+  padding: 4px; min-width: 220px; max-height: 60vh; overflow-y: auto; display: grid; z-index: 5; box-shadow: 0 8px 24px -8px rgba(0, 0, 0, .18)
+}
+.menu .pop button { text-align: left; padding: 7px 10px; border-radius: 5px; display: flex; justify-content: space-between; gap: 12px }
+.menu .pop button:hover { background: var(--hover) }
+.menu .pop button[aria-current="true"] { font-weight: 600 }
+.menu .pop time { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums }
+.menu .pop hr { border: 0; border-top: 1px solid var(--hair); margin: 4px 0; width: 100% }
+.menu .pop .danger { color: var(--hl) }
+
+/* meta */
+.meta { display: grid; gap: 2px }
+.meta input.title { font-size: 26px; font-weight: 600; letter-spacing: -.02em; width: 100%; padding: 0 }
+.meta input.comp { color: var(--muted); width: 100%; padding: 0 }
+.meta input::placeholder, .lyrics input::placeholder { color: var(--muted); opacity: .6 }
+.meta input:focus, .lyrics input:focus { outline: none }
+.props { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 10px; font-size: 13px; color: var(--muted); align-items: center }
+.props label { display: flex; align-items: center; gap: 6px }
+.props select, .props input { color: var(--ink); padding: 2px 0; font-variant-numeric: tabular-nums }
+.props select option { color: initial }
+.props input { width: 3.2em }
+.step { display: flex; align-items: center; gap: 2px; font-size: 13px; color: var(--muted) }
+.step button { width: 22px; height: 22px; border-radius: 4px; color: var(--muted) }
+.step button:hover { background: var(--hover); color: var(--ink) }
+.step output { min-width: 2.6em; text-align: center; color: var(--ink); font-variant-numeric: tabular-nums }
+.warn { color: var(--hl); margin-left: auto }
+
+/* sheet：ダークモードでも紙は白のまま */
+.sheet {
+  background: var(--paper); color: #111; border-radius: 3px; padding: 40px 36px; min-height: 380px; overflow-x: auto;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .04), 0 20px 40px -24px rgba(0, 0, 0, .25)
+}
+.sheet .now, .sheet .now * { fill: #d4572a !important }
+.sheet .abcjs-note_selected, .sheet .abcjs-note_selected * { fill: #2b6cb0 }
+
+/* input dock */
+.dock { display: grid; gap: 14px }
+.dock-row { display: flex; gap: 12px 16px; align-items: center; flex-wrap: wrap }
+.label { font-size: 12px; color: var(--muted); letter-spacing: .04em }
+.seg { display: flex; gap: 2px }
+.seg button { width: 32px; height: 32px; border-radius: 6px; font-size: 17px; color: var(--muted); font-family: "Noto Music", var(--f-body) }
+.seg button:hover { background: var(--hover); color: var(--ink) }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink) }
+.seg button.t { width: auto; padding: 0 8px; font-size: 12px }
+.piano { position: relative; height: 64px; flex: 1; min-width: 260px; display: flex; user-select: none }
+.piano .w {
+  flex: 1; background: #fff; border: 1px solid #d5d9dd; margin-right: -1px; border-radius: 0 0 3px 3px;
+  display: flex; align-items: flex-end; justify-content: center; font: 9px var(--f-mono); color: #9aa1a8; padding-bottom: 3px
+}
+.piano .w:hover { background: #f0f2f4 }
+.piano .b { position: absolute; top: 0; width: 4.4%; height: 58%; background: #202428; border-radius: 0 0 2px 2px; z-index: 1 }
+.piano .b:hover { background: #3a4046 }
+.piano .hit { background: var(--hl) !important }
+.chips { display: flex; gap: 4px; flex-wrap: wrap }
+.chip { border-radius: 999px; padding: 3px 10px; font-size: 13px; color: var(--ink); display: inline-flex; gap: 5px; align-items: baseline; box-shadow: inset 0 0 0 1px var(--hair) }
+.chip small { color: var(--muted); font-size: 10px }
+.chip:hover { box-shadow: inset 0 0 0 1px var(--muted) }
+.chip[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); box-shadow: none }
+.chip[aria-pressed="true"] small { color: inherit; opacity: .7 }
+.lyrics { display: flex; gap: 12px; align-items: center; border-bottom: 1px solid var(--hair); padding-bottom: 6px }
+.lyrics input { flex: 1; padding: 4px 0 }
+.hint { margin: 0; font-size: 12px; color: var(--muted) }
+
+.src summary { cursor: pointer; color: var(--muted); font-size: 13px; width: max-content }
+.src summary:hover { color: var(--ink) }
+.src textarea {
+  margin-top: 10px; width: 100%; min-height: 180px; border: 1px solid var(--hair); border-radius: 6px; background: transparent;
+  color: var(--ink); font: 13px/1.7 var(--f-mono); padding: 12px 14px; resize: vertical
+}
+.src textarea:focus { outline: none; border-color: var(--muted) }
+.ad { border-top: 1px solid var(--hair); padding-top: 20px; min-height: 90px; display: grid; place-items: center; color: var(--muted); font-size: 11px; letter-spacing: .12em }
+.toast {
+  position: fixed; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); left: 50%; transform: translateX(-50%);
+  background: var(--accent); color: var(--accent-ink); padding: 8px 14px; border-radius: 999px; font-size: 13px; max-width: calc(100% - 32px)
+}
+@media (prefers-reduced-motion: no-preference) { button { transition: background .12s, color .12s } }
+@media (max-width: 560px) { .sheet { padding: 24px 12px } .meta input.title { font-size: 22px } .hint { display: none } }
+@media print {
+  .top, .props, .dock, .src, .ad, .toast { display: none }
+  .meta { display: none }
+  body { background: #fff } .sheet { box-shadow: none; padding: 0 }
+}
