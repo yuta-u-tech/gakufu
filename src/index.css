@@ -1,0 +1,9 @@
+:root{color-scheme:light;--bg:#fafaf7;--fg:#222;--accent:#2f5d8a}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif}
+.app{max-width:960px;margin:0 auto;padding:1rem}
+textarea{width:100%;min-height:10rem;font:14px/1.5 ui-monospace,monospace;padding:.5rem;box-sizing:border-box}
+.actions{display:flex;gap:.5rem;flex-wrap:wrap;margin:.5rem 0}
+button{background:var(--accent);color:#fff;border:0;border-radius:6px;padding:.5rem 1rem;cursor:pointer}
+.preview{background:#fff;border:1px solid #ddd;border-radius:6px;padding:.5rem}
+.error{color:#b00020}
+@media print{header,.editor{display:none}.preview{border:0}}
